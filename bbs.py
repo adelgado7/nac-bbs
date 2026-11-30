@@ -1468,10 +1468,16 @@ async def main():
         print()
         print("----------------------------------------")
         print(f"[{stamp()}] DIRECT MESSAGE")
-        print(f"From: {sender_prefix}")
+        print(f"From key prefix: {sender_prefix}")
         print(f"SNR:  {snr}")
         message_bytes = len(text.encode("utf-8"))
-        print(f"Message length: {message_bytes} bytes (content omitted)")
+        preview = "".join(
+            character
+            for character in str(text)
+            if character.isprintable()
+        )[:10]
+        print(f"Message length: {message_bytes} bytes")
+        print(f"Message preview (first 10 chars): {preview!r}")
         print("----------------------------------------")
 
         public_key, contact = resolve_contact(
@@ -1502,6 +1508,22 @@ async def main():
         advertised_name = contact.get(
             "adv_name",
             "",
+        )
+        registered_user = get_user_by_key(public_key)
+        sender_name = (
+            registered_user["display_name"]
+            if registered_user
+            else advertised_name
+        )
+        sender_name = "".join(
+            character
+            for character in str(sender_name or "Unknown")
+            if character.isprintable()
+        )[:32].strip()
+        print(
+            f"[{stamp()}] Resolved sender: "
+            f"{sender_name or 'Unknown'} "
+            f"(key prefix {sender_prefix})"
         )
 
         record_device_sighting(
