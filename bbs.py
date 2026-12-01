@@ -451,7 +451,7 @@ def get_directory_pages():
             trial_lines = current_lines + [entry]
             header = (
                 f"NAC-BBS Directory {page_number}/"
-                f"{estimated_page_count} ({total} users)"
+                f"{estimated_page_count} ({total} registered)"
             )
             # Reserve room for a continuation line while packing pages.
             candidate = "\n".join(
@@ -508,10 +508,8 @@ def directory_reply(page=1):
         # Defensive fallback if an unusually large directory page label
         # grows beyond the reserved space.
         return (
-            f"Directory has {total_pages} pages. "
-            f"Use DIR {page + 1} to continue."
-            if page < total_pages
-            else f"Directory page {page}/{total_pages} is too long."
+            f"Directory page {page}/{total_pages} exceeded "
+            "the message limit. Please retry."
         )
 
     return reply
