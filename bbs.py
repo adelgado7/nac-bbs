@@ -1639,6 +1639,14 @@ async def main():
             )
         else:
             payload = send_result.payload or {}
+            route_type = payload.get("type")
+            route_label = {
+                0: "direct",
+                1: "flood",
+            }.get(route_type, f"unknown ({route_type})")
+            print(
+                f"[{stamp()}] Reply send mode: {route_label}."
+            )
             expected_ack = normalize_ack_code(
                 payload.get("expected_ack")
             )
