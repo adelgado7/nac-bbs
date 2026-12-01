@@ -27,7 +27,7 @@ COURTESY_ADVERT_DELAY_SECONDS = 1.0
 MESHCORE_CLIENT_TYPE = 1
 
 # Community directory behavior.
-DIR_PAGE_SIZE = 10
+DIR_REPLY_MAX_BYTES = 150
 PLAN_MAX_LENGTH = 120
 
 
@@ -426,63 +426,95 @@ def register_user(
     )
 
 
-def get_directory_page(page=1):
-    """Return one alphabetized page of registered mailbox names."""
+def get_directory_pages():
+    """Return alphabetized directory pages within the MeshCore text limit."""
     conn = get_db()
-
-    total = conn.execute(
-        "SELECT COUNT(*) AS count FROM users"
-    ).fetchone()["count"]
-
-    total_pages = max(
-        1,
-        (total + DIR_PAGE_SIZE - 1) // DIR_PAGE_SIZE,
-    )
-
-    if page < 1 or page > total_pages:
-        conn.close()
-        return None, total, total_pages
-
-    offset = (page - 1) * DIR_PAGE_SIZE
-
     rows = conn.execute(
         """
         SELECT display_name
         FROM users
         ORDER BY display_name COLLATE NOCASE
-        LIMIT ? OFFSET ?
-        """,
-        (DIR_PAGE_SIZE, offset),
+        """
     ).fetchall()
-
     conn.close()
-    return rows, total, total_pages
+
+    names = [row["display_name"] for row in rows]
+    total = len(names)
+
+    def build_pages(estimated_page_count):
+        pages = []
+        current_lines = []
+        page_number = 1
+
+        for index, name in enumerate(names, start=1):
+            entry = f"{index}. {name}"
+            trial_lines = current_lines + [entry]
+            header = (
+                f"NAC-BBS Directory {page_number}/"
+                f"{estimated_page_count} ({total} users)"
+            )
+            # Reserve room for a continuation line while packing pages.
+            candidate = "\n".join(
+                [header, *trial_lines, f"More: DIR {page_number + 1}"]
+            )
+
+            if (
+                len(candidate.encode("utf-8")) <= DIR_REPLY_MAX_BYTES
+                or not current_lines
+            ):
+                current_lines = trial_lines
+            else:
+                pages.append(current_lines)
+                page_number += 1
+                current_lines = [entry]
+
+        if current_lines or not pages:
+            pages.append(current_lines)
+
+        return pages
+
+    estimated_page_count = 1
+    for _ in range(10):
+        pages = build_pages(estimated_page_count)
+        actual_page_count = len(pages)
+        if actual_page_count == estimated_page_count:
+            break
+        estimated_page_count = actual_page_count
+
+    return pages, total
 
 
 def directory_reply(page=1):
-    rows, total, total_pages = get_directory_page(page)
+    pages, total = get_directory_pages()
+    total_pages = len(pages)
 
-    if rows is None:
+    if page < 1 or page > total_pages:
         return (
             f"Directory has {total_pages} page(s). "
             f"Use DIR 1 through DIR {total_pages}."
         )
 
     lines = [
-        "NAC-BBS Mailbox Directory",
-        f"Page {page} of {total_pages} - {total} registered",
+        f"NAC-BBS Directory {page}/{total_pages} "
+        f"({total} registered)"
     ]
+    lines.extend(pages[page - 1])
 
-    start_number = ((page - 1) * DIR_PAGE_SIZE) + 1
+    if page < total_pages:
+        lines.append(f"More: DIR {page + 1}")
 
-    for index, row in enumerate(rows, start=start_number):
-        lines.append(f"{index}. {row['display_name']}")
+    reply = "\n".join(lines)
+    if len(reply.encode("utf-8")) > DIR_REPLY_MAX_BYTES:
+        # Defensive fallback if an unusually large directory page label
+        # grows beyond the reserved space.
+        return (
+            f"Directory has {total_pages} pages. "
+            f"Use DIR {page + 1} to continue."
+            if page < total_pages
+            else f"Directory page {page}/{total_pages} is too long."
+        )
 
-    if total_pages > 1:
-        lines.append("Use DIR <page> for more.")
-
-    return "\n".join(lines)
-
+    return reply
 
 def set_user_plan(public_key, plan):
     """Set, replace, or clear a registered user's short public .plan."""
