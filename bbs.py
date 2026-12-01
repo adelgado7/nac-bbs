@@ -7,6 +7,7 @@ from pathlib import Path
 
 import mailbox_v1
 import boards_v1
+import jokes_v1
 
 
 DEVICE = (
@@ -157,6 +158,7 @@ def init_db():
 
     mailbox_v1.ensure_schema(conn)
     boards_v1.ensure_schema(conn)
+    jokes_v1.ensure_schema(conn)
 
     conn.commit()
     conn.close()
@@ -1093,11 +1095,32 @@ def process_command(
     if upper == "HELP 2":
         return (
             "NAC-BBS HELP 2/2\n"
-            "MAIL [command]; SEND name|text\n"
-            "BOARDS [page]; BOARD <name> [page]\n"
-            "POST <board>|<text>; BREAD <id> [part]\n"
-            "HELP MAIL/BOARD"
+            "MAIL; SEND name|text\n"
+            "BOARDS [p]; BOARD name [p]\n"
+            "POST board|text; BREAD id [p]\n"
+            "JOKE/JOTD; PUNCHLINE\n"
+            "HELP MAIL/BOARD/JOKE"
         )
+
+    if upper == "HELP JOKE":
+        return (
+            "JOKE gives your next unseen joke. JOTD is the same for everyone today. "
+            "If asked, send PUNCHLINE."
+        )
+
+    if upper in {"JOKE", "JOTD"}:
+        conn = get_db()
+        try:
+            return jokes_v1.joke_reply(conn, public_key, upper)
+        finally:
+            conn.close()
+
+    if upper == "PUNCHLINE":
+        conn = get_db()
+        try:
+            return jokes_v1.punchline_reply(conn, public_key)
+        finally:
+            conn.close()
 
     if upper == "HELP BOARD":
         return (
@@ -1127,7 +1150,7 @@ def process_command(
             conn.close()
 
     if upper == "HELP":
-        return "Send HELP 1, HELP 2, HELP MAIL, or HELP BOARD."
+        return "Send HELP 1, HELP 2, HELP JOKE, HELP MAIL, or HELP BOARD."
 
     if upper == "BYE":
         return (
@@ -1733,7 +1756,7 @@ async def main():
     print(
         "Commands: HELLO, HELP, ABOUT, TIME, WX, "
         "REGISTER, MAIL, READ, SEND, DIR, WHO, PLAN, "
-        "BOARDS, BOARD, BREAD, POST, BYE"
+        "BOARDS, BOARD, BREAD, POST, JOKE, JOTD, PUNCHLINE, BYE"
     )
     print("Scheduled flood adverts: :00 and :30 each hour.")
     print(
