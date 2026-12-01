@@ -1401,6 +1401,70 @@ async def main():
     # Track the last courtesy advert sent for each client public key.
     courtesy_advert_times = {}
 
+    # Temporary delivery diagnostics. A MSG_SENT response means the
+    # companion accepted the send command; a matching ACK is separate.
+    pending_reply_acks = {}
+    recent_ack_codes = {}
+    timed_out_reply_acks = {}
+
+    def normalize_ack_code(value):
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).hex()
+        if isinstance(value, str):
+            return value.lower().removeprefix("0x")
+        return ""
+
+    async def handle_ack(event):
+        payload = event.payload or {}
+        code = normalize_ack_code(payload.get("code"))
+        if not code:
+            print(f"[{stamp()}] ACK event had no code.")
+            return
+
+        now = asyncio.get_running_loop().time()
+        for old_code, seen_at in list(recent_ack_codes.items()):
+            if now - seen_at > 120:
+                recent_ack_codes.pop(old_code, None)
+        recent_ack_codes[code] = now
+
+        trip_time = payload.get("trip_time")
+        trip_text = (
+            f"; round trip {trip_time} ms"
+            if trip_time is not None
+            else ""
+        )
+
+        pending = pending_reply_acks.pop(code, None)
+        if pending:
+            print(
+                f"[{stamp()}] DELIVERY ACK received for reply "
+                f"to {pending['sender']}{trip_text}."
+            )
+            return
+
+        timed_out = timed_out_reply_acks.pop(code, None)
+        if timed_out:
+            print(
+                f"[{stamp()}] LATE DELIVERY ACK received for reply "
+                f"to {timed_out['sender']}{trip_text}."
+            )
+            return
+
+        print(
+            f"[{stamp()}] Unmatched delivery ACK: {code}{trip_text}."
+        )
+
+    async def report_ack_timeout(code, sender_name, timeout_seconds):
+        await asyncio.sleep(timeout_seconds)
+        pending = pending_reply_acks.pop(code, None)
+        if pending:
+            timed_out_reply_acks[code] = pending
+            print(
+                f"[{stamp()}] No delivery ACK for reply to "
+                f"{sender_name} within {timeout_seconds:.0f}s "
+                f"(expected ACK {code})."
+            )
+
     async def refresh_contacts():
         nonlocal contacts
 
@@ -1574,9 +1638,50 @@ async def main():
                 "to protect message content."
             )
         else:
-            print(
-                f"[{stamp()}] Reply queued successfully."
+            payload = send_result.payload or {}
+            expected_ack = normalize_ack_code(
+                payload.get("expected_ack")
             )
+            if not expected_ack:
+                print(
+                    f"[{stamp()}] Companion accepted reply send "
+                    "but returned no expected ACK code."
+                )
+            else:
+                suggested_ms = payload.get("suggested_timeout")
+                try:
+                    timeout_seconds = max(
+                        30.0,
+                        float(suggested_ms) / 1000.0 * 1.5,
+                    )
+                except (TypeError, ValueError):
+                    timeout_seconds = 60.0
+                timeout_seconds = min(timeout_seconds, 180.0)
+
+                recent_at = recent_ack_codes.get(expected_ack)
+                now = asyncio.get_running_loop().time()
+                if recent_at is not None and now - recent_at <= 120:
+                    print(
+                        f"[{stamp()}] DELIVERY ACK already observed "
+                        f"for reply to {sender_name} "
+                        f"(expected ACK {expected_ack})."
+                    )
+                else:
+                    pending_reply_acks[expected_ack] = {
+                        "sender": sender_name or "Unknown",
+                    }
+                    print(
+                        f"[{stamp()}] Companion accepted reply send; "
+                        f"awaiting delivery ACK {expected_ack} "
+                        f"(timeout {timeout_seconds:.0f}s)."
+                    )
+                    asyncio.create_task(
+                        report_ack_timeout(
+                            expected_ack,
+                            sender_name or "Unknown",
+                            timeout_seconds,
+                        )
+                    )
 
     async def handle_advertisement(event):
         advert_key = event.payload.get(
@@ -1726,6 +1831,11 @@ async def main():
     meshcore.subscribe(
         EventType.NEW_CONTACT,
         handle_new_contact,
+    )
+
+    meshcore.subscribe(
+        EventType.ACK,
+        handle_ack,
     )
 
     await meshcore.start_auto_message_fetching()
