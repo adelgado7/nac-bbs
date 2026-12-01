@@ -1630,12 +1630,12 @@ async def main():
         )
 
         if send_result.type == EventType.ERROR:
+            error_payload = send_result.payload or {}
+            error_code = error_payload.get("error_code")
+            error_name = error_payload.get("code_string")
             print(
-                f"[{stamp()}] ERROR sending reply:"
-            )
-            print(
-                f"[{stamp()}] Send error payload omitted "
-                "to protect message content."
+                f"[{stamp()}] ERROR sending reply: "
+                f"code={error_code!r}, reason={error_name!r}"
             )
         else:
             payload = send_result.payload or {}
